@@ -1,5 +1,4 @@
-import type { HttpMethod, Transport } from '../captcha/core/http';
-import type { CaptchaData } from '../captcha/core/types';
+import type { CaptchaData, HttpMethod, Transport } from 'xq-captcha-core';
 import { renderSlide } from './mock-images';
 
 export type MockMode = 'dual' | 'backend_only';

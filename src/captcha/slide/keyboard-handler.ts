@@ -1,4 +1,4 @@
-import type { State } from '../core/state';
+import type { SlideGeometry } from './geometry';
 
 export interface KeyboardCallbacks {
   /** 应用新的 CSS 像素位移。 */
@@ -32,7 +32,7 @@ export class KeyboardHandler {
   private keyUp: (() => void) | null = null;
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (!this.enabled()) {
+    if (!this.canAct()) {
       return;
     }
 
@@ -41,9 +41,9 @@ export class KeyboardHandler {
     let next: number | null = null;
 
     if (direction !== undefined) {
-      next = this.state.markOffset + direction * step;
+      next = this.geo.markOffset + direction * step;
     } else if (Object.prototype.hasOwnProperty.call(JUMP_KEYS, event.key)) {
-      next = JUMP_KEYS[event.key] === 'start' ? 0 : this.state.maxOffset;
+      next = JUMP_KEYS[event.key] === 'start' ? 0 : this.geo.maxOffset;
     }
 
     if (next === null) {
@@ -51,13 +51,15 @@ export class KeyboardHandler {
     }
 
     event.preventDefault();
-    this.callbacks.onOffset(Math.max(0, Math.min(next, this.state.maxOffset)));
+    this.callbacks.onOffset(Math.max(0, Math.min(next, this.geo.maxOffset)));
     this.listenKeyUp();
   };
 
   constructor(
     private readonly target: HTMLElement,
-    private readonly state: State,
+    private readonly geo: SlideGeometry,
+    /** 是否接受键盘输入：图片就绪且本轮未提交，由 Slider 统一判定。 */
+    private readonly canAct: () => boolean,
     private readonly callbacks: KeyboardCallbacks,
   ) {}
 
@@ -84,7 +86,7 @@ export class KeyboardHandler {
     const handler = (): void => {
       this.clearKeyUp();
 
-      if (this.enabled()) {
+      if (this.canAct()) {
         this.callbacks.onCommit();
       }
     };
@@ -98,9 +100,5 @@ export class KeyboardHandler {
       document.removeEventListener('keyup', this.keyUp);
       this.keyUp = null;
     }
-  }
-
-  private enabled(): boolean {
-    return this.state.type === 'slide' && this.state.imgLoaded && !this.state.busy;
   }
 }

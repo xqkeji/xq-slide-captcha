@@ -1,12 +1,14 @@
-import type { State } from '../core/state';
-import { type CanvasPair, context2d } from './canvas';
+import { context2d, type CanvasSurface, type RoundState } from 'xq-captcha-core';
+import type { SlideGeometry } from '../slide/geometry';
 
 /**
  * 滑块图层。合成图第 1 段是「滑块条」：底色为纯深色，拼图块叠在其上。
  * 这里用「窗口平均亮度 - 参考底色」的差分给每个像素算 alpha：
  * 与底色接近的像素透明，差异越大的像素越不透明，天然形成羽化边缘。
  *
+ *
  * 该算法只依赖一次 getImageData，拖拽逐帧仍然只做 drawImage。
+ * 图层只在滑动类型里存在，因此不需要再判 captcha 类型。
  */
 
 /** Rec.601 亮度权重，放大 256 倍后用整数运算。 */
@@ -27,8 +29,9 @@ export class SlideLayer {
   private prepared: HTMLCanvasElement | null = null;
 
   constructor(
-    private readonly canvas: CanvasPair,
-    private readonly state: State,
+    private readonly canvas: CanvasSurface,
+    private readonly state: RoundState,
+    private readonly geo: SlideGeometry,
   ) {}
 
   reset(): void {
@@ -39,18 +42,11 @@ export class SlideLayer {
   setImage(image: HTMLImageElement): void {
     this.image = image;
     this.prepared = null;
-
-    if (this.state.type === 'slide') {
-      this.prepare(image);
-    }
+    this.prepare(image);
   }
 
   draw(): void {
-    if (this.state.type !== 'slide') {
-      return;
-    }
-
-    const canvas = this.canvas.mark;
+    const canvas = this.canvas.at(1);
     const ctx = canvas && context2d(canvas, true);
 
     if (!canvas || !ctx) {
@@ -60,8 +56,8 @@ export class SlideLayer {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     // CSS 空间偏移换算回图片空间，滑块才能与缺口对齐。
-    const drawOffset = this.state.markOffset * this.state.invScale;
-    const drawWidth = Math.min(this.state.markWidth, canvas.width - drawOffset);
+    const drawOffset = this.geo.markOffset * this.state.invScale;
+    const drawWidth = Math.min(this.geo.markWidth, canvas.width - drawOffset);
 
     if (drawWidth <= 0) {
       return;
@@ -78,7 +74,7 @@ export class SlideLayer {
   }
 
   private prepare(image: HTMLImageElement): void {
-    const width = this.state.markWidth;
+    const width = this.geo.markWidth;
     const height = this.state.imgHeight;
     const layer = document.createElement('canvas');
     layer.width = width;

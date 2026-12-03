@@ -1,18 +1,16 @@
 export { SlideCaptcha } from './slide-captcha';
 export { DEFAULT_OPTIONS, resolveOptions } from './core/options';
 export type { Copyright, Options } from './core/options';
-export { FetchTransport, HttpError } from './core/http';
-export type { HttpMethod, Transport } from './core/http';
+export { FetchTransport, HttpError, type HttpMethod, type Transport } from 'xq-captcha-core';
 export type {
   CallbackMap,
   CallbackName,
   CaptchaData,
   CaptchaType,
   CheckResult,
-  ClickPoint,
   Theme,
   TrackPoint,
-} from './core/types';
+} from 'xq-captcha-core';
 
 import { SlideCaptcha } from './slide-captcha';
 

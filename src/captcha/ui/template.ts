@@ -1,107 +1,58 @@
-import type { Options } from '../core/options';
-import { SEL } from '../core/selectors';
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = '',
-  attrs: Record<string, string> = {},
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-
-  if (className) {
-    node.className = className;
-  }
-
-  for (const [name, value] of Object.entries(attrs)) {
-    node.setAttribute(name, value);
-  }
-
-  return node;
-}
+import { buildModalShell, el, type LoadingSpec, type ModalShellSpec } from 'xq-captcha-core';
+import { DEFAULT_BG, type Options } from '../core/options';
+import { CLS, SEL } from '../core/selectors';
 
 /**
- * 弹窗结构：Bootstrap 5 modal 标准骨架 + 组件自有画布层。
- * 选项文字一律走 textContent / setAttribute，不拼 innerHTML，
- * 避免宿主传入的配置被当成标记执行。
+ * 加载遮罩的结构声明：显隐与失败态的状态机在 core 的 Loading 里，
+ * 本包的遮罩纵向排布（spinner + 文案），失败态是两行红字。
  */
-export function buildModal(options: Options): HTMLElement {
-  const existing = document.querySelector<HTMLElement>(SEL.modal);
+export const LOADING_SPEC: LoadingSpec = {
+  selector: SEL.loading,
+  spinnerClass: 'spinner-border text-primary',
+  srLabel: '加载中',
+  caption: '加载中...',
+  errorClass: CLS.loadingError,
+  hiddenClass: CLS.hidden,
+  renderError(node) {
+    const text = document.createElement('div');
+    text.className = 'text-danger small fw-semibold text-center';
+    text.append('加载失败', document.createElement('br'), '请刷新重试');
+    node.replaceChildren(text);
+  },
+};
 
-  if (existing) {
-    return existing;
-  }
-
-  const modal = el('div', 'modal fade xq-captcha-modal', {
-    id: 'xq-slide-captcha-modal',
-    'data-xq-captcha-kind': 'slide',
-    role: 'dialog',
-    'aria-modal': 'true',
-    'aria-label': '人机验证',
-    'aria-hidden': 'true',
-    tabindex: '-1',
-  });
-
-  const dialog = el('div', 'modal-dialog modal-dialog-centered xq-captcha-dialog');
-  const content = el('div', 'modal-content xq-captcha-content');
-
-  const header = el('div', 'modal-header');
-  const title = el('h5', 'modal-title h6');
-  title.textContent = '安全验证';
-  header.append(title);
-
-  if (options.showClose) {
-    const close = el('button', 'btn-close xq-captcha-close', {
-      type: 'button',
-      'aria-label': '关闭',
-    });
-    header.append(close);
-  }
-
-  content.append(header);
-
-  const body = el('div', 'modal-body');
-
-  // 加载态是画布容器的绝对定位覆盖层；容器用 aspect-ratio 撑高，
-  // 因此隐藏画布测量缩放比例时布局也不会塌陷。
+/**
+ * 画布层：容器用 aspect-ratio 撑高，加载态是它的绝对定位覆盖层，
+ * 因此隐藏画布测量缩放比例时布局也不会塌陷。
+ * 背景画布承载合成图第 0 段，滑块图层叠在其上。
+ */
+function buildCanvasWrap(): HTMLElement {
   const wrap = el('div', `${SEL.canvasWrap.slice(1)} position-relative w-100 overflow-hidden rounded border`);
   const loading = el(
     'div',
     `${SEL.loading.slice(1)} position-absolute top-0 start-0 w-100 h-100 z-3 d-flex flex-column align-items-center justify-content-center gap-2`,
   );
+
   wrap.append(loading);
   wrap.append(
     el('canvas', `${SEL.bgCanvas.slice(1)} position-relative z-1 d-block w-100 h-auto border-0`, {
-      width: '240',
-      height: '150',
+      width: String(DEFAULT_BG.width),
+      height: String(DEFAULT_BG.height),
       'aria-label': '验证码图片',
     }),
   );
   wrap.append(
     el('canvas', `${SEL.markCanvas.slice(1)} position-absolute top-0 start-0 w-100 h-100 z-2 pe-none`, {
-      width: '240',
-      height: '150',
+      width: String(DEFAULT_BG.width),
+      height: String(DEFAULT_BG.height),
     }),
   );
-  body.append(wrap);
 
-  // 隐藏必须用 hidden 属性：Message.show() 只清 hidden 并加 .show 类，
-  // 内联 style.display='none' 优先级更高，会让提示条永远不显示。
-  const error = el(
-    'div',
-    'alert alert-danger fade xq-captcha-alert-error small text-center mt-2 mb-0',
-    { role: 'alert' },
-  );
-  error.hidden = true;
+  return wrap;
+}
 
-  const success = el(
-    'div',
-    'alert alert-success fade xq-captcha-alert-success small text-center mt-2 mb-0',
-    { role: 'status' },
-  );
-  success.hidden = true;
-
-  body.append(error, success);
-
+/** 滑轨：滑块（可键盘操作的 role=slider）+ 文案 + 进度条。 */
+function buildSlideArea(options: Options): HTMLElement {
   const slide = el('div', `${SEL.slideArea.slice(1)} position-relative w-100 overflow-hidden rounded-pill border`);
   const block = el(
     'button',
@@ -116,6 +67,7 @@ export function buildModal(options: Options): HTMLElement {
       'aria-valuenow': '0',
     },
   );
+
   const hint = el('span', `${SEL.slideText.slice(1)} d-flex align-items-center justify-content-center pe-none user-select-none`);
   hint.textContent = options.slideText;
 
@@ -129,32 +81,43 @@ export function buildModal(options: Options): HTMLElement {
   progress.append(bar);
 
   slide.append(block, hint, progress);
-  body.append(slide);
-  content.append(body);
 
-  const footer = el('div', 'modal-footer');
-  const copyright = el('a', `${SEL.copyright.slice(1)} link-secondary small`, {
-    href: options.copyright.url,
-    target: '_blank',
-    rel: 'noopener noreferrer',
-    title: options.copyright.title,
-  });
-  copyright.textContent = options.copyright.text;
-  footer.append(copyright);
+  return slide;
+}
 
-  if (options.showRefresh) {
-    const refresh = el('button', `btn btn-outline-secondary btn-sm ${SEL.refresh.slice(1)}`, {
-      type: 'button',
-      'aria-label': '刷新验证码',
-    });
-    refresh.textContent = '刷新';
-    footer.append(refresh);
-  }
+/**
+ * 弹窗骨架完全复用 core 的 Bootstrap Modal 构造，本包只声明差异部分：
+ * 自绘的关闭按钮（点击由 core 上报为用户关闭）与画布 / 滑轨两个插槽。
+ */
+export function shellSpec(options: Options): ModalShellSpec {
+  return {
+    id: SEL.modal.slice(1),
+    kind: 'slide',
+    rootClass: 'xq-captcha-modal',
+    rootAttrs: {
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': '人机验证',
+      'aria-hidden': 'true',
+      tabindex: '-1',
+    },
+    dialogClass: SEL.dialog.slice(1),
+    contentClass: SEL.content.slice(1),
+    title: '安全验证',
+    close: { mode: 'manual', class: SEL.close.slice(1) },
+    body: { top: [buildCanvasWrap()], bottom: [buildSlideArea(options)] },
+    messages: {
+      error: `alert alert-danger fade ${SEL.msgError.slice(1)} small text-center mt-2 mb-0`,
+      ok: `alert alert-success fade ${SEL.msgOk.slice(1)} small text-center mt-2 mb-0`,
+    },
+    copyrightClass: `${SEL.copyright.slice(1)} link-secondary small`,
+    refresh: {
+      class: `btn btn-outline-secondary btn-sm ${SEL.refresh.slice(1)}`,
+      text: '刷新',
+    },
+  };
+}
 
-  content.append(footer);
-  dialog.append(content);
-  modal.append(dialog);
-  document.body.append(modal);
-
-  return modal;
+export function buildModal(options: Options): HTMLElement {
+  return buildModalShell(options, shellSpec(options));
 }

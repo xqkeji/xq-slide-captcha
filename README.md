@@ -107,6 +107,7 @@ import 'xq-slide-captcha/dist/css/xq-slide-captcha.min.css';
 
 组件本身不拦截表单提交。若希望「验证没通过时表单提交不了、并给出原生提示」，在表单里预置上面的守卫输入框即可——它用 Bootstrap `visually-hidden` 隐藏但可聚焦，组件通过 `setCustomValidity` 控制它：未通过时带上 `data-xq-guard-text` 的提示让浏览器拦截提交，通过后清空提示并写入令牌。要点：
 
+- **守卫不是安全边界。** `setCustomValidity` 与隐藏字段只存在于浏览器里，curl、改 DOM、直接打接口都能绕过它；服务端必须自己校验令牌（`xqkeji/captcha` 的 `SecondaryToken::verify($token, $type)`），组件的拦截只是让用户早点看到提示。
 - **表单不要加 `novalidate`**，否则原生验证失效。
 - 守卫输入框按 `inputName`（默认 `xq_captcha_token`）在触发器所属表单内查找，多实例各自在自己的表单里不会串写。
 - `backend_only` 模式通过后无令牌，守卫仍会放行，但不写值；安全仍然靠后端会话校验兜底。
@@ -161,8 +162,13 @@ captcha
 
 ```ts
 interface Transport {
-  /** 2xx 时 resolve 响应文本，其余情况 reject HttpError。 */
-  request(method: 'GET' | 'POST', url: string, data?: Record<string, string>): Promise<string>;
+  /** 2xx 时 resolve 响应文本，其余情况 reject HttpError；signal 中止时 reject AbortError。 */
+  request(
+    method: 'GET' | 'POST',
+    url: string,
+    data?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<string>;
 }
 ```
 
@@ -190,6 +196,8 @@ const backend: Transport = USE_REAL_BACKEND
 ```
 
 内置 `FetchTransport` 用 `application/json` 提交（请求体为 JSON，偏移量是数字、轨迹是数组，均直接放入）、`credentials: 'same-origin'` 带上同源 Cookie（答案存在 PHP 会话里），超时用 `AbortController` 中断。`HttpError.status` 沿用上游语义：`-1` 超时、`0` 网络错误、其余为 HTTP 状态码。
+
+组件每轮请求都带自己的 `AbortSignal`：换图、关闭弹窗、`dispose()` 都会中止在途请求，被中止的响应既不画图也不报错（reject `AbortError`，内核直接丢弃这一轮）。自定义 `transport` 时要转发这个 `signal`，否则旧图会画到新轮次上。
 
 > 后端需按 JSON 请求体解析（PHP 用 `json_decode(file_get_contents('php://input'), true)`，`$_POST` 不会填充）。
 
@@ -239,7 +247,7 @@ const backend: Transport = USE_REAL_BACKEND
 | `bg_width` / `bg_height` | 画布尺寸，前端据此设置 canvas 的 `width`/`height` 属性 |
 | `mark_width` / `mark_height` | 缺口尺寸 |
 | `pos_y` | 缺口纵坐标，用作滑块初始 y 与轨迹 y 基准。**横坐标即答案，后端从不下发** |
-| `challenge_id` | 本轮图片的挑战标识。组件保存在实例状态里，校验时原样带回；缺失时退回「按会话存一份」的旧路径 |
+| `challenge_id` | 本轮图片的挑战标识。组件把它绑在当前轮次上（`roundId`），校验时原样带回；缺失时退回「按会话存一份」的旧路径 |
 
 ### POST `checkUrl`
 
@@ -270,6 +278,7 @@ const backend: Transport = USE_REAL_BACKEND
 | 用途 | 选择器 |
 | --- | --- |
 | 触发元素（唯一公开选择器） | `.xq-captcha`（运行时补上 `btn btn-outline-primary`） |
+| 触发器通过态 | `.xq-captcha.xq-captcha-verified`（实心成功色，通过时由 hooks 挂上） |
 | 弹窗 / 对话框 / 内容 | `.xq-captcha-modal` / `.xq-captcha-dialog` / `.xq-captcha-content` |
 | 画布容器 | `.xq-captcha-canvas-wrap` |
 | 背景画布 / 标记画布 | `.xq-captcha-bg-canvas` / `.xq-captcha-mark-canvas` |
@@ -282,12 +291,12 @@ const backend: Transport = USE_REAL_BACKEND
 
 两块画布同处一个 `.xq-captcha-canvas-wrap` 相对定位容器：背景画布在正常流里撑满弹窗内容盒，标记画布绝对定位铺满同一容器，于是逐像素重合。画布 CSS 宽度 100%、高度 `auto`，由 `width`/`height` 属性的固有比例推出——后端改画布尺寸时前端样式无需跟着改。加载态用 `aspect-ratio: 8 / 5` 与画布同比例，出图前后弹窗高度一致，不会跳动。
 
-主题通过 `data-bs-theme` 设置：显式 `light`/`dark` 直接写到 `<html>` 与弹窗根节点；`auto` 按 Bootstrap 官方做法用 `prefers-color-scheme` 解析后写入，并跟随系统变化。组件 CSS 不定义任何自有颜色令牌，全部使用 `--bs-primary`、`--bs-danger`、`--bs-success`、`--bs-border-color`、`--bs-body-bg` 等 Bootstrap 变量；几何尺寸集中在 [`src/styles/_metrics.scss`](src/styles/_metrics.scss)。使用组件前需先加载 Bootstrap 5.3 CSS。
+主题通过 `data-bs-theme` 设置，由 core 的 `ThemeController`（[`xq-captcha-core/src/ui/theme.ts`](https://github.com/xqkeji/xq-captcha-core/blob/main/src/ui/theme.ts)）写到你自己的弹窗根节点——不写 `<html>`，同页多个实例才不会互相覆盖页面级主题。`auto` 在 JS 层用 `matchMedia('(prefers-color-scheme: dark)')` 解析成 `light`/`dark` 后再写入，并跟随系统偏好变化。组件 CSS 不定义任何自有颜色令牌，全部使用 `--bs-primary`、`--bs-danger`、`--bs-success`、`--bs-border-color`、`--bs-body-bg` 等 Bootstrap 变量；几何尺寸集中在 [`src/styles/_metrics.scss`](src/styles/_metrics.scss)。使用组件前需先加载 Bootstrap 5.3 CSS。
 
 ## Bootstrap 集成
 
 - **组件 CSS**：只写 Bootstrap 未覆盖的少量布局（画布叠放、`aspect-ratio`、滑轨、抖动动画），颜色全部使用 `--bs-*` 变量；必须先加载 Bootstrap 5.3 CSS，再加载 `dist/css/xq-slide-captcha.css`。
-- **Modal JS**：`src/captcha/ui/modal.ts` 用 `Modal.getOrCreateInstance()` 接管弹窗的显隐、遮罩、焦点陷阱与滚动锁定；`open()` / `close()` 调用其 `show()` / `hide()`，`dispose()` 调用其 `dispose()` 并移除节点。
+- **Modal JS**：core 的 [`ModalHost`](https://github.com/xqkeji/xq-captcha-core/blob/main/src/ui/modal-host.ts) 用 `Modal.getOrCreateInstance()` 接管弹窗的显隐、遮罩、焦点陷阱与滚动锁定；`open()` / `close()` 调用其 `show()` / `hide()`，`dispose()` 调用其 `dispose()` 并**同步**移除节点——等到 `hidden.bs.modal` 再删的话，紧随其后的二次 `init()` 会按同一个 id 复用这个节点、却被上一任的清理删掉，弹窗从此点不开。
 - **构建**：ESM/CJS（unbuild）把 `bootstrap` 与 `bootstrap/js/dist/modal` 列为 external，由宿主统一提供；浏览器 IIFE（esbuild）内联 Bootstrap JS，script 标签引入时无需单独加载 Modal 脚本。`bootstrap` 保持在 `dependencies` 中，演示页的拷贝插件仍能正常工作。
 
 ## 交互与无障碍
@@ -303,7 +312,7 @@ const backend: Transport = USE_REAL_BACKEND
 
 `npm run html` 把演示页构建到 `html/index.html`，**不需要真实后端**：
 
-- [`src/demo/mock-backend.ts`](src/demo/mock-backend.ts) 实现 `Transport`，在浏览器内按后端同一口径模拟生成与检验：滑动容差 3 像素、轨迹最少耗时 200ms、120ms 网络延迟；dual 首次通过签发一次性令牌并立即作废答案，令牌用过即毁；`backend_only` 不签发令牌，凭会话已验证状态幂等放行。
+- [`src/demo/mock-backend.ts`](src/demo/mock-backend.ts) 实现 `Transport`，在浏览器内按后端同一口径模拟生成与检验：滑动容差 `SLIDE_TOLERANCE = 8` 像素、轨迹最少耗时 200ms、120ms 网络延迟；dual 首次通过签发一次性令牌并立即作废答案，令牌用过即毁；`backend_only` 不签发令牌，凭会话已验证状态幂等放行。
 - [`src/demo/mock-images.ts`](src/demo/mock-images.ts) 用 canvas 程序化生成渐变背景与拼图缺口，**不引入任何第三方素材**。合成图三段结构与 `xq-app-admin` 后端输出一致。
 
 演示页的切换开关在 [`src/main.ts`](src/main.ts) 顶部：`const USE_REAL_BACKEND = false;`。改成 `true` 后，`transport` 由 `MockBackend` 换成 `FetchTransport`，组件请求与「二次验证 / 表单提交」一起走 `/admin/user/captchadata` 与 `/admin/user/captchacheck`；宿主若改了挂载路径，用 `dataUrl` / `checkUrl` 覆盖。
@@ -317,13 +326,12 @@ const backend: Transport = USE_REAL_BACKEND
 ```
 src/
 ├── captcha/                   组件本体（UI 依赖 Bootstrap 5.3）
-│   ├── slide-captcha.ts       门面：编排各部件、对外 API 与回调
+│   ├── slide-captcha.ts       滑动适配器（CaptchaAdapter）+ 门面 hooks
 │   ├── index.ts               公共导出 + 页面级默认实例 + installGlobal
-│   ├── core/                  options / types / selectors / state / dom / http / data-client / callbacks
-│   ├── render/                canvas（双画布与坐标换算）/ image-loader / slide-layer（滑块图层预处理）
-│   ├── slide/                 slider / drag-handler / keyboard-handler / track-recorder
-│   ├── ui/                    template / modal / trigger / theme / loading / message / hint / hidden-input
-│   └── verify/                submitter / response（响应规范化与错误文案）
+│   ├── core/                  options / selectors（本包自有选项与 DOM 契约；其余能力直接从 xq-captcha-core 导入）
+│   ├── render/                slide-layer（滑块图层预处理）
+│   ├── slide/                 slider / geometry（滑块自有几何）/ drag-handler / keyboard-handler
+│   └── ui/                    template（弹窗骨架 spec + 画布层 / 滑轨标记）
 ├── ts/index.ts                组件库入口（unbuild + esbuild 共用，挂全局实例）
 ├── demo/                      mock-backend / mock-images（仅演示页）
 ├── main.ts                    演示页入口
@@ -356,11 +364,18 @@ html/                          演示页产物（npm run html，不发布）
 
 ## 共享核心 xq-captcha-core
 
-请求传输、响应解析、回调、状态、选项合并与门面编排（含 `BaseCaptcha`）已抽到独立包 [`xq-captcha-core`](https://github.com/xqkeji/xq-captcha-core)，由 `xq-click-captcha` 与 `xq-slide-captcha` 共同依赖，避免两处重复维护。本包只保留滑动特有的滑块、拖拽、键盘、图层与画布。公开 API 与后端协议不变。
+请求传输、响应解析、令牌缓存、轮次状态机、UI 外壳（弹窗 / 反馈条 / 触发器 / 加载遮罩 / 画布几何 / 表单守卫）与门面编排都在独立包 [`xq-captcha-core`](https://github.com/xqkeji/xq-captcha-core) 里，由 `xq-click-captcha` 与 `xq-slide-captcha` 共同依赖，避免两处重复维护导致行为漂移。本包只剩滑动特有的输入与图层：
+
+- `SlideAdapter extends CaptchaAdapter`：`buildModal`（把弹窗骨架 spec 交给 core 的 `buildModalShell`）、`render`、`collectAnswer`、`reset` 四个必选方法，外加 `attach` / `detach` / `suspend` / `prepareRefresh` / `onShown` 里本包需要的覆盖。
+- `HOOKS: CaptchaHooks`：日志前缀、`type`、默认选项、弹窗外壳选择器与类名（含自绘关闭按钮 `close` + `closeHook: false`）、加载遮罩结构、触发器选择器与状态类名。核心不再判 `type === 'slide'`，差异全部走这两处声明。
+- 滑块自有几何（`markWidth` / `markTopY` / `markOffset` / `maxOffset` / 逐帧 `rafId`）留在本包 `slide/geometry.ts`，不再挤进内核状态。
+- 拖动 / 键盘答完只能调 `ctx.commit()`：内核负责取答案、挂本轮 `challenge_id`、走状态机并发校验请求，适配器没有直接提交或写令牌的通道。
+
+公开 API 与后端协议不变。
 
 - **发布顺序**：先发 `xq-captcha-core`，再发本包；三者都用 OIDC Trusted Publishing，打 `v*` tag 触发。
 - **本地开发**：`npm install` 后若 core 用 `file:` 链接，Vite 的 `xq-cp-dep` 插件无法对 symlink 建链（EPERM）。本地验证时把 `node_modules/xq-captcha-core` 换成真实目录拷贝即可；正式发布走 npm 版本依赖，无此问题。
-- **回归测试**：core 自带 `npm test`（node:test，覆盖响应解析、选项合并、transport、数据校验，14 项）。
+- **回归测试**：core 自带 `npm test`（node:test，69 项，覆盖轮次状态机、响应解析、选项合并、transport、载荷、门面编排生命周期、dispose、表单守卫、坐标采集器与新类型接入）。
 
 同页同时使用点选包与滑动包时，两个弹窗各有独立 id（`#xq-captcha-modal` / `#xq-slide-captcha-modal`），弹窗内查询限定在各自作用域，令牌输入框限定在各自表单，`data-bs-theme` 只写自己的弹窗，互不干扰。
 

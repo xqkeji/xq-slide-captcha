@@ -1,138 +1,134 @@
 import {
   BaseCaptcha,
-  CaptchaBehaviour,
-  type BaseOptions,
+  CanvasSurface,
+  CaptchaAdapter,
+  loadImage,
+  type CaptchaContext,
   type CaptchaData,
   type CaptchaHooks,
   type TrackPoint,
 } from 'xq-captcha-core';
-import { resolveOptions, type Options } from './core/options';
-import { BOUND_ATTR, SEL } from './core/selectors';
-import { CanvasPair } from './render/canvas';
-import { loadImage } from './render/image-loader';
+import { DEFAULT_BG, resolveOptions, type Options } from './core/options';
+import { BOUND_ATTR, CLS, SEL } from './core/selectors';
 import { SlideLayer } from './render/slide-layer';
+import { SlideGeometry } from './slide/geometry';
 import { Slider } from './slide/slider';
-import { Hint } from './ui/hint';
-import { Loading } from './ui/loading';
-import { buildModal } from './ui/template';
+import { buildModal, LOADING_SPEC } from './ui/template';
 
 const HOOKS: CaptchaHooks = {
   logPrefix: 'xq-slide-captcha',
   type: 'slide',
   defaultOptions: resolveOptions({}),
-  modalSelector: SEL.modal,
-  contentSelector: SEL.content,
-  shakeClass: 'xq-captcha-shake',
-  messageSelectors: { msgOk: SEL.msgOk, msgError: SEL.msgError },
-  triggerClasses: { ripple: 'xq-captcha-ripple', verified: 'xq-captcha-verified' },
-  triggerSelector: SEL.trigger,
+  shell: {
+    modal: SEL.modal,
+    content: SEL.content,
+    shakeClass: CLS.shake,
+    messages: { msgOk: SEL.msgOk, msgError: SEL.msgError },
+    refresh: SEL.refresh,
+    hint: SEL.slideText,
+    // 关闭按钮由本包自绘，遮罩 / ESC 关闭不算「用户关闭」（与历史行为一致）。
+    close: SEL.close,
+    closeHook: false,
+    boundAttr: BOUND_ATTR,
+  },
+  loading: LOADING_SPEC,
+  // 通过态用本包自有的实心样式，不再依赖 Bootstrap 的 btn-success。
+  trigger: {
+    selector: SEL.trigger,
+    classes: { ripple: CLS.ripple, success: CLS.verified },
+  },
 };
 
-/** 滑动包的类型特有行为；共享 state/dom/options 由基类注入。 */
-class SlideBehaviour extends CaptchaBehaviour {
-  private canvas!: CanvasPair;
+/**
+ * 滑动类型的适配器：画布层、滑块几何与拖动 / 键盘输入。
+ * 弹窗骨架、加载遮罩、反馈条、守卫与轮次状态机全部由 core 提供，
+ * 偏移与轨迹经 `ctx.commit()` 交回内核，本类不直接发校验请求。
+ */
+class SlideAdapter extends CaptchaAdapter {
+  private canvas!: CanvasSurface;
+  private geo!: SlideGeometry;
   private layer!: SlideLayer;
   private slider!: Slider;
-  private hint!: Hint;
-  private loading!: Loading;
+  private offset = 0;
+  private samples: TrackPoint[] = [];
 
-  protected override onContextReady(): void {
-    this.canvas = new CanvasPair(this.ctx.dom, this.ctx.state);
-    this.layer = new SlideLayer(this.canvas, this.ctx.state);
-    this.hint = new Hint(this.ctx.dom, this.ctx.options as Options);
-    this.loading = new Loading(this.ctx.dom);
-    this.slider = new Slider(this.ctx.dom, this.ctx.state, this.layer, (offset, track) => {
-      // offset 是图片像素（基准 bg_width），服务端容差只有 8px，这里不能再做二次缩放。
-      this.ctx.submit({
-        offset,
-        track,
-      });
+  override bindContext(ctx: CaptchaContext): void {
+    super.bindContext(ctx);
+    // 背景 + 滑块两张画布，尺寸始终一致；换图时用 display 收起。
+    this.canvas = new CanvasSurface(ctx.dom, ctx.state, {
+      selectors: [SEL.bgCanvas, SEL.markCanvas],
+      hide: 'display',
+      fallbackWidth: () => ctx.dom.query(SEL.canvasWrap)?.clientWidth ?? 0,
+    });
+    this.geo = new SlideGeometry();
+    this.layer = new SlideLayer(this.canvas, ctx.state, this.geo);
+    this.slider = new Slider(ctx.dom, ctx.state, this.geo, this.layer, (offset, track) => {
+      this.offset = offset;
+      this.samples = track;
+      ctx.commit();
     });
   }
 
-  buildModal(options: BaseOptions): HTMLElement {
-    return buildModal(options as Options);
+  buildModal(): HTMLElement {
+    return buildModal(this.ctx.options as Options);
   }
 
-  attachInteraction(): void {
+  override attach(): void {
     this.slider.attach();
   }
 
-  detachInteraction(): void {
+  override detach(): void {
     this.slider.detach();
   }
 
-  resetForShow(): void {
+  override suspend(): void {
+    this.slider.suspend();
+  }
+
+  reset(): void {
     this.slider.suspend();
     this.slider.reset();
   }
 
-  suspendInteraction(): void {
-    this.slider.suspend();
-  }
-
-  prepareRefresh(): void {
+  /** 换图前连滑块图层一起清掉，覆盖默认的 reset()，故不调 super。 */
+  override prepareRefresh(): void {
     this.slider.reset();
     this.layer.reset();
     this.canvas.setVisible(false);
     this.canvas.clear();
-    this.loading.show();
+    this.ctx.loading.show();
   }
 
-  async applyData(data: CaptchaData): Promise<void> {
-    this.ctx.state.imgWidth = data.bg_width || 240;
-    this.ctx.state.imgHeight = data.bg_height || 150;
-    this.ctx.state.markWidth = data.mark_width || 50;
-    this.ctx.state.markTopY = typeof data.pos_y === 'number' ? data.pos_y : 0;
-    this.hint.forSlide();
-
-    this.canvas.resize(this.ctx.state.imgWidth, this.ctx.state.imgHeight);
+  async render(data: CaptchaData): Promise<void> {
+    const { state } = this.ctx;
+    state.imgWidth = data.bg_width || DEFAULT_BG.width;
+    state.imgHeight = data.bg_height || DEFAULT_BG.height;
+    this.geo.applyData(data);
+    this.ctx.setHint((this.ctx.options as Options).slideText);
+    this.canvas.resize(state.imgWidth, state.imgHeight);
     this.ctx.emitRefresh();
 
-    try {
-      const image = await loadImage(data.image_base64);
-      this.canvas.setVisible(true);
-      this.canvas.measure();
-      this.updateMaxOffset();
-      this.canvas.drawBackground(image);
-      this.canvas.clearMark();
-      this.layer.setImage(image);
-      this.ctx.state.imgLoaded = true;
-      this.loading.hide();
-      this.slider.reset();
-    } catch (error) {
-      console.error('xq-slide-captcha: 验证码图片加载失败', error);
-      this.loading.fail();
-    }
-  }
-
-  /**
-   * 滑块最大位移在显示像素空间：缺口最右 = (图片宽度 - 滑块宽度) × 显示缩放。
-   * 不设置会让 slider.move() 把位移钳制到 0，滑块拖不动；
-   * 弹窗真正显示后宽度会变，必须跟着重算，否则右侧缺口拖不到。
-   */
-  private updateMaxOffset(): void {
-    this.ctx.state.maxOffset = Math.max(
-      0,
-      Math.round((this.ctx.state.imgWidth - this.ctx.state.markWidth) * this.ctx.state.scale),
-    );
-  }
-
-  override onDataError(): void {
-    this.loading.fail();
-  }
-
-  markFailures(): void {
-    // 滑动包失败不需要额外标记。
-  }
-
-  beforeFailRefresh(): void {
-    // 无需额外清理，refresh() 会重置滑块。
-  }
-
-  override onModalShown(): void {
+    const image = await loadImage(data.image_base64);
+    // 解码失败时让异常抛给门面：本轮判失败、遮罩转错误态，不会画出半张图。
+    this.canvas.setVisible(true);
     this.canvas.measure();
-    this.updateMaxOffset();
+    this.geo.updateMaxOffset(state.imgWidth, state.scale);
+    this.canvas.drawBackground(image);
+    this.canvas.clearAt(1);
+    this.layer.setImage(image);
+    state.imgLoaded = true;
+    this.ctx.loading.hide();
+    this.slider.reset();
+  }
+
+  collectAnswer(): Record<string, unknown> {
+    return { offset: this.offset, track: this.samples };
+  }
+
+  /** 弹窗真正显示后画布宽度才确定，偏移折算必须重算。 */
+  override onShown(): void {
+    this.canvas.measure();
+    this.geo.updateMaxOffset(this.ctx.state.imgWidth, this.ctx.state.scale);
     this.layer.draw();
   }
 
@@ -143,30 +139,19 @@ class SlideBehaviour extends CaptchaBehaviour {
 
 /**
  * 滑动拼图验证码前端门面。
- * 公开 API 由 xq-captcha-core 的 BaseCaptcha 提供。
+ * 公开 API 与轮次状态机由 xq-captcha-core 的 BaseCaptcha 提供。
  */
 export class SlideCaptcha extends BaseCaptcha {
-  private readonly slideBehaviour: SlideBehaviour;
+  private readonly slideAdapter: SlideAdapter;
 
   constructor(options: Partial<Options> = {}) {
-    const behaviour = new SlideBehaviour();
-    super(behaviour, HOOKS, options);
-    this.slideBehaviour = behaviour;
+    const adapter = new SlideAdapter();
+    super(adapter, HOOKS, options);
+    this.slideAdapter = adapter;
   }
 
-  override init(options?: Partial<Options>): this {
-    return super.init(options as Partial<BaseOptions>);
-  }
-
+  /** 本轮拖动 / 键盘采到的轨迹（图片像素系），供宿主演示与自测查看。 */
   getSlideTrack(): TrackPoint[] {
-    return this.slideBehaviour.track;
-  }
-
-  protected override bindTools(): void {
-    this.bindButton(SEL.close, () => {
-      this.callbacks.emit('close');
-      this.hide();
-    }, BOUND_ATTR);
-    this.bindButton(SEL.refresh, () => this.refresh(), BOUND_ATTR);
+    return this.slideAdapter.track;
   }
 }
