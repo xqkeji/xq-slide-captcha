@@ -1,14 +1,13 @@
 import {
   BaseCaptcha,
+  CanvasAdapter,
   CanvasSurface,
-  CaptchaAdapter,
-  loadImage,
   type CaptchaContext,
   type CaptchaData,
   type CaptchaHooks,
   type TrackPoint,
 } from 'xq-captcha-core';
-import { DEFAULT_BG, resolveOptions, type Options } from './core/options';
+import { resolveOptions, type Options } from './core/options';
 import { BOUND_ATTR, CLS, SEL } from './core/selectors';
 import { SlideLayer } from './render/slide-layer';
 import { SlideGeometry } from './slide/geometry';
@@ -42,10 +41,9 @@ const HOOKS: CaptchaHooks = {
 /**
  * 滑动类型的适配器：画布层、滑块几何与拖动 / 键盘输入。
  * 弹窗骨架、加载遮罩、反馈条、守卫与轮次状态机全部由 core 提供，
- * 偏移与轨迹经 `ctx.commit()` 交回内核，本类不直接发校验请求。
+ * 背景图的渲染仪式走 `CanvasAdapter`，偏移与轨迹经 `ctx.commit()` 交回内核，本类不直接发校验请求。
  */
-class SlideAdapter extends CaptchaAdapter {
-  private canvas!: CanvasSurface;
+class SlideAdapter extends CanvasAdapter {
   private geo!: SlideGeometry;
   private layer!: SlideLayer;
   private slider!: Slider;
@@ -62,7 +60,7 @@ class SlideAdapter extends CaptchaAdapter {
     });
     this.geo = new SlideGeometry();
     this.layer = new SlideLayer(this.canvas, ctx.state, this.geo);
-    this.slider = new Slider(ctx.dom, ctx.state, this.geo, this.layer, (offset, track) => {
+    this.slider = new Slider(ctx, this.geo, this.layer, (offset, track) => {
       this.offset = offset;
       this.samples = track;
       ctx.commit();
@@ -94,30 +92,19 @@ class SlideAdapter extends CaptchaAdapter {
   override prepareRefresh(): void {
     this.slider.reset();
     this.layer.reset();
-    this.canvas.setVisible(false);
-    this.canvas.clear();
-    this.ctx.loading.show();
+    this.clearCanvas();
   }
 
   async render(data: CaptchaData): Promise<void> {
-    const { state } = this.ctx;
-    state.imgWidth = data.bg_width || DEFAULT_BG.width;
-    state.imgHeight = data.bg_height || DEFAULT_BG.height;
     this.geo.applyData(data);
     this.ctx.setHint((this.ctx.options as Options).slideText);
-    this.canvas.resize(state.imgWidth, state.imgHeight);
-    this.ctx.emitRefresh();
 
-    const image = await loadImage(data.image_base64);
-    // 解码失败时让异常抛给门面：本轮判失败、遮罩转错误态，不会画出半张图。
-    this.canvas.setVisible(true);
-    this.canvas.measure();
-    this.geo.updateMaxOffset(state.imgWidth, state.scale);
-    this.canvas.drawBackground(image);
+    const image = await this.paintBackground(data);
+    // 滑块最大位移要在画布测量之后算，图层画完才收遮罩放行作答。
+    this.geo.updateMaxOffset(this.ctx.state.imgWidth, this.ctx.state.scale);
     this.canvas.clearAt(1);
     this.layer.setImage(image);
-    state.imgLoaded = true;
-    this.ctx.loading.hide();
+    this.markReady();
     this.slider.reset();
   }
 
@@ -141,17 +128,13 @@ class SlideAdapter extends CaptchaAdapter {
  * 滑动拼图验证码前端门面。
  * 公开 API 与轮次状态机由 xq-captcha-core 的 BaseCaptcha 提供。
  */
-export class SlideCaptcha extends BaseCaptcha {
-  private readonly slideAdapter: SlideAdapter;
-
+export class SlideCaptcha extends BaseCaptcha<SlideAdapter> {
   constructor(options: Partial<Options> = {}) {
-    const adapter = new SlideAdapter();
-    super(adapter, HOOKS, options);
-    this.slideAdapter = adapter;
+    super(new SlideAdapter(), HOOKS, options);
   }
 
   /** 本轮拖动 / 键盘采到的轨迹（图片像素系），供宿主演示与自测查看。 */
   getSlideTrack(): TrackPoint[] {
-    return this.slideAdapter.track;
+    return this.adapter.track;
   }
 }

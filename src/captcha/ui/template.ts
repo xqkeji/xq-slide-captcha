@@ -1,5 +1,5 @@
-import { buildModalShell, el, type LoadingSpec, type ModalShellSpec } from 'xq-captcha-core';
-import { DEFAULT_BG, type Options } from '../core/options';
+import { buildModalShell, DEFAULT_BG, el, type LoadingSpec, type ModalShellSpec } from 'xq-captcha-core';
+import type { Options } from '../core/options';
 import { CLS, SEL } from '../core/selectors';
 
 /**

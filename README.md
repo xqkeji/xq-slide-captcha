@@ -155,6 +155,7 @@ captcha
 | `autoInsertInput` | `true` | 回退模式下是否自动插入 `type=hidden` 输入框（守卫模式不受此影响） |
 | `guardText` | `请先完成人机验证` | 守卫输入框未通过时的提示；页面元素的 `data-xq-guard-text` 优先 |
 | `timeout` | `10000` | 请求超时毫秒数 |
+| `legacyOkText` | `false` | 是否把非 JSON 的纯文本 `ok` / `true` / `1` 也判为通过，只为兼容 1.x 老后端；开启后任何返回 `1` 的端点都会被当成验证通过 |
 | `copyright` | `{ text: '© xqkeji.cn', url: 'https://xqkeji.cn/', title: 'xqkeji.cn' }` | 弹窗底部版权行 |
 | `transport` | 内置 `FetchTransport` | 自定义传输层，演示页注入本地模拟后端时使用 |
 
@@ -265,11 +266,11 @@ const backend: Transport = USE_REAL_BACKEND
 - **dual**：首次通过签发一次性令牌，答案立即作废；宿主表单提交时带 `token` 二次校验，令牌用过即毁。
 - **backend_only**：不签发令牌，首次通过后凭会话里的已验证状态对后续表单提交幂等放行。
 
-响应规范化为 `{success, token, message}`。除标准形式外还兼容老后端：`code === 200`、`status === 'ok' | 'success'`，以及纯文本 `ok` / `"ok"` / `true` / `1`。`message` 缺失时依次退回 `error` 字段、`failText`。
+响应规范化为 `{success, token, message}`，判定默认拒绝：显式 `success` 布尔值优先（`{code:200, data:{success:false}}` 算失败），没有显式 `success` 才认成功信号 `code === 200`（严格等号）或 `status === 'ok' | 'success'`，非 JSON 响应一律失败。老后端返回纯文本 `ok` / `"ok"` / `true` / `1` 时需 `legacyOkText: true` 显式开启，默认关闭。`token` / `message` 按「数据层优先、顶层兜底」取值，`message` 再退回 `error` 字段、`failText`。
 
 ### 宿主表单复位契约
 
-宿主表单提交失败时派发 `document` 级事件 `xq.form.error`，组件复位到未验证状态并换一轮新图。仅当表单内含本组件时才响应。触发元素统一为 `.xq-captcha`，其余内部选择器全部在 `xq-captcha-*` 命名空间下。
+宿主表单提交失败时派发 `document` 级事件 `xq.form.error`，组件复位到未验证状态并换一轮新图。仅当事件目标就是本实例触发器所属的那张表单时才响应——同页多实例共用 `.xq-captcha` 选择器，按「表单里有没有触发器」匹配会让别人家的表单报错也把本实例拖去重来一遍。触发元素统一为 `.xq-captcha`，其余内部选择器全部在 `xq-captcha-*` 命名空间下。
 
 ## DOM 与样式契约
 
@@ -326,7 +327,7 @@ const backend: Transport = USE_REAL_BACKEND
 ```
 src/
 ├── captcha/                   组件本体（UI 依赖 Bootstrap 5.3）
-│   ├── slide-captcha.ts       滑动适配器（CaptchaAdapter）+ 门面 hooks
+│   ├── slide-captcha.ts       滑动适配器（CanvasAdapter）+ 门面 hooks
 │   ├── index.ts               公共导出 + 页面级默认实例 + installGlobal
 │   ├── core/                  options / selectors（本包自有选项与 DOM 契约；其余能力直接从 xq-captcha-core 导入）
 │   ├── render/                slide-layer（滑块图层预处理）
@@ -366,7 +367,7 @@ html/                          演示页产物（npm run html，不发布）
 
 请求传输、响应解析、令牌缓存、轮次状态机、UI 外壳（弹窗 / 反馈条 / 触发器 / 加载遮罩 / 画布几何 / 表单守卫）与门面编排都在独立包 [`xq-captcha-core`](https://github.com/xqkeji/xq-captcha-core) 里，由 `xq-click-captcha` 与 `xq-slide-captcha` 共同依赖，避免两处重复维护导致行为漂移。本包只剩滑动特有的输入与图层：
 
-- `SlideAdapter extends CaptchaAdapter`：`buildModal`（把弹窗骨架 spec 交给 core 的 `buildModalShell`）、`render`、`collectAnswer`、`reset` 四个必选方法，外加 `attach` / `detach` / `suspend` / `prepareRefresh` / `onShown` 里本包需要的覆盖。
+- `SlideAdapter extends CanvasAdapter`（core 的可选画布基类，本身仍是 `CaptchaAdapter`）：`buildModal`（把弹窗骨架 spec 交给 core 的 `buildModalShell`）、`render`、`collectAnswer`、`reset` 四个必选方法，外加 `attach` / `detach` / `suspend` / `prepareRefresh` / `onShown` 里本包需要的覆盖。背景图走基类的 `paintBackground()`，返回解码好的图片供滑块图层使用，画完由 `markReady()` 放行作答。
 - `HOOKS: CaptchaHooks`：日志前缀、`type`、默认选项、弹窗外壳选择器与类名（含自绘关闭按钮 `close` + `closeHook: false`）、加载遮罩结构、触发器选择器与状态类名。核心不再判 `type === 'slide'`，差异全部走这两处声明。
 - 滑块自有几何（`markWidth` / `markTopY` / `markOffset` / `maxOffset` / 逐帧 `rafId`）留在本包 `slide/geometry.ts`，不再挤进内核状态。
 - 拖动 / 键盘答完只能调 `ctx.commit()`：内核负责取答案、挂本轮 `challenge_id`、走状态机并发校验请求，适配器没有直接提交或写令牌的通道。
@@ -375,7 +376,7 @@ html/                          演示页产物（npm run html，不发布）
 
 - **发布顺序**：先发 `xq-captcha-core`，再发本包；三者都用 OIDC Trusted Publishing，打 `v*` tag 触发。
 - **本地开发**：`npm install` 后若 core 用 `file:` 链接，Vite 的 `xq-cp-dep` 插件无法对 symlink 建链（EPERM）。本地验证时把 `node_modules/xq-captcha-core` 换成真实目录拷贝即可；正式发布走 npm 版本依赖，无此问题。
-- **回归测试**：core 自带 `npm test`（node:test，69 项，覆盖轮次状态机、响应解析、选项合并、transport、载荷、门面编排生命周期、dispose、表单守卫、坐标采集器与新类型接入）。
+- **回归测试**：core 自带 `npm test`（node:test，76 项，覆盖轮次状态机、响应判定优先级、选项合并、transport、载荷、门面编排生命周期、dispose、输入闸门、画布渲染仪式、表单守卫与所属表单归属、坐标采集器与新类型接入）。
 
 同页同时使用点选包与滑动包时，两个弹窗各有独立 id（`#xq-captcha-modal` / `#xq-slide-captcha-modal`），弹窗内查询限定在各自作用域，令牌输入框限定在各自表单，`data-bs-theme` 只写自己的弹窗，互不干扰。
 

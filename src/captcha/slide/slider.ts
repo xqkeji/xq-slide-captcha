@@ -1,4 +1,4 @@
-import { PointRecorder, type Dom, type RoundState, type TrackPoint } from 'xq-captcha-core';
+import { PointRecorder, type CaptchaContext, type TrackPoint } from 'xq-captcha-core';
 import { CLS, SEL } from '../core/selectors';
 import type { SlideLayer } from '../render/slide-layer';
 import { DragHandler } from './drag-handler';
@@ -20,8 +20,7 @@ export class Slider {
   private startClientY = 0;
 
   constructor(
-    private readonly dom: Dom,
-    private readonly state: RoundState,
+    private readonly ctx: CaptchaContext,
     private readonly geo: SlideGeometry,
     private readonly layer: SlideLayer,
     private readonly onCommit: (offset: number, track: TrackPoint[]) => void,
@@ -29,6 +28,10 @@ export class Slider {
 
   get track(): TrackPoint[] {
     return this.recorder.samples;
+  }
+
+  private get state() {
+    return this.ctx.state;
   }
 
   attach(): void {
@@ -85,7 +88,6 @@ export class Slider {
   private start(clientX: number, clientY: number): void {
     this.startClientX = clientX;
     this.startClientY = clientY;
-    this.state.busy = true;
     this.geo.moving = true;
     this.recorder.begin();
     this.block?.classList.add(CLS.dragging);
@@ -114,7 +116,6 @@ export class Slider {
   private submit(): void {
     this.geo.cancelFrame();
     this.geo.moving = false;
-    this.state.busy = true;
     this.block?.classList.remove(CLS.dragging);
     this.paint();
 
@@ -126,7 +127,6 @@ export class Slider {
   private abort(): void {
     this.recorder.reset();
     this.geo.reset();
-    this.state.busy = false;
     this.block?.classList.remove(CLS.dragging);
     this.paint();
   }
@@ -142,7 +142,7 @@ export class Slider {
       block.setAttribute('aria-valuenow', String(percent));
     }
 
-    const bar = this.dom.query(SEL.progressBar);
+    const bar = this.ctx.dom.query(SEL.progressBar);
     if (bar) {
       bar.style.width = `${percent}%`;
       bar.setAttribute('aria-valuenow', String(percent));
@@ -151,12 +151,12 @@ export class Slider {
     this.layer.draw();
   }
 
-  /** 滑块只在图片就绪且本轮未提交时接受输入；类型判定由挂载它的适配器负责。 */
+  /** 输入闸门问内核（图片就绪且本轮 ready），这里只追加「手势未进行中」：拖动时键盘不得插队。 */
   private enabled(): boolean {
-    return this.state.imgLoaded && !this.state.busy;
+    return this.ctx.acceptsInput() && !this.geo.moving;
   }
 
   private get block(): HTMLElement | null {
-    return this.dom.query(SEL.slideBlock);
+    return this.ctx.dom.query(SEL.slideBlock);
   }
 }

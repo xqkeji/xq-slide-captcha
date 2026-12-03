@@ -16,8 +16,6 @@ export const DEFAULT_OPTIONS: Options = {
   slideText: '拖动左边滑块完成上方拼图',
 };
 
-/** 后端未下发尺寸时的兜底，与模板里画布的 width / height 属性同源。 */
-export const DEFAULT_BG = { width: 240, height: 150 } as const;
 /** 后端未下发 mark_width 时的滑块宽度（图片像素）。 */
 export const DEFAULT_MARK_WIDTH = 50;
 

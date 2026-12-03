@@ -2,6 +2,8 @@ export { SlideCaptcha } from './slide-captcha';
 export { DEFAULT_OPTIONS, resolveOptions } from './core/options';
 export type { Copyright, Options } from './core/options';
 export { FetchTransport, HttpError, type HttpMethod, type Transport } from 'xq-captcha-core';
+// 手抄清单而非 `export type *`：unbuild 会把星号转出写成 d.ts 的 `export *`，
+// 而运行时包只转出下面这些名字，类型与产物不一致会让宿主 import 到不存在的导出。
 export type {
   CallbackMap,
   CallbackName,
