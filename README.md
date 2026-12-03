@@ -145,7 +145,7 @@ captcha
 | `dataUrl` | `/admin/user/captchadata` | 生成验证码数据的接口（GET，xq-app-admin） |
 | `checkUrl` | `/admin/user/captchacheck` | 检验验证码的接口（POST，xq-app-admin） |
 | `placeholder` | `点击按钮进行验证` | 触发元素初始文案 |
-| `slideText` | `拖动左边滑块完成上方拼图` | 滑轨提示文案 |
+| `slideText` | `拖动左边滑块完成上方拼图` | 滑轨提示兜底文案（后端下发 `hint` 时优先用后端的） |
 | `successText` | `✓ 验证成功` | 通过后触发元素文案 |
 | `failText` | `验证失败，请重试` | 兜底失败文案（后端有 message 时优先用后端的） |
 | `showClose` | `true` | 是否显示关闭按钮 |
@@ -376,7 +376,7 @@ html/                          演示页产物（npm run html，不发布）
 
 - **发布顺序**：先发 `xq-captcha-core`，再发本包；三者都用 OIDC Trusted Publishing，打 `v*` tag 触发。
 - **本地开发**：`npm install` 后若 core 用 `file:` 链接，Vite 的 `xq-cp-dep` 插件无法对 symlink 建链（EPERM）。本地验证时把 `node_modules/xq-captcha-core` 换成真实目录拷贝即可；正式发布走 npm 版本依赖，无此问题。
-- **回归测试**：core 自带 `npm test`（node:test，76 项，覆盖轮次状态机、响应判定优先级、选项合并、transport、载荷、门面编排生命周期、dispose、输入闸门、画布渲染仪式、表单守卫与所属表单归属、坐标采集器与新类型接入）。
+- **回归测试**：core 自带 `npm test`（node:test，83 项，覆盖轮次状态机、响应判定优先级、出图失败与限流文案、选项合并、transport、载荷、门面编排生命周期、dispose、输入闸门、画布渲染仪式与陈旧落笔、resize 重测、表单守卫与所属表单归属、坐标采集器与新类型接入）。
 
 同页同时使用点选包与滑动包时，两个弹窗各有独立 id（`#xq-captcha-modal` / `#xq-slide-captcha-modal`），弹窗内查询限定在各自作用域，令牌输入框限定在各自表单，`data-bs-theme` 只写自己的弹窗，互不干扰。
 

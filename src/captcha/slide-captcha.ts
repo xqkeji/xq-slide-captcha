@@ -72,10 +72,12 @@ class SlideAdapter extends CanvasAdapter {
   }
 
   override attach(): void {
+    super.attach();
     this.slider.attach();
   }
 
   override detach(): void {
+    super.detach();
     this.slider.detach();
   }
 
@@ -97,9 +99,15 @@ class SlideAdapter extends CanvasAdapter {
 
   async render(data: CaptchaData): Promise<void> {
     this.geo.applyData(data);
-    this.ctx.setHint((this.ctx.options as Options).slideText);
+    this.ctx.setHint(data.hint ?? (this.ctx.options as Options).slideText);
 
     const image = await this.paintBackground(data);
+
+    if (!image) {
+      // 解码在途时已换图：新轮次的 render 会重画，这里落笔只会盖住新图。
+      return;
+    }
+
     // 滑块最大位移要在画布测量之后算，图层画完才收遮罩放行作答。
     this.geo.updateMaxOffset(this.ctx.state.imgWidth, this.ctx.state.scale);
     this.canvas.clearAt(1);
@@ -115,6 +123,11 @@ class SlideAdapter extends CanvasAdapter {
   /** 弹窗真正显示后画布宽度才确定，偏移折算必须重算。 */
   override onShown(): void {
     this.canvas.measure();
+    this.repaint();
+  }
+
+  /** 背景按新尺寸重画后，位移折算与滑块图层都要跟着重来。 */
+  protected override repaint(): void {
     this.geo.updateMaxOffset(this.ctx.state.imgWidth, this.ctx.state.scale);
     this.layer.draw();
   }
