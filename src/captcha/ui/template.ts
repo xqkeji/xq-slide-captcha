@@ -90,6 +90,8 @@ function buildSlideArea(options: Options): HTMLElement {
  * 自绘的关闭按钮（点击由 core 上报为用户关闭）与画布 / 滑轨两个插槽。
  */
 export function shellSpec(options: Options): ModalShellSpec {
+  const canvasWrap = buildCanvasWrap();
+
   return {
     id: SEL.modal.slice(1),
     kind: 'slide',
@@ -105,10 +107,13 @@ export function shellSpec(options: Options): ModalShellSpec {
     contentClass: SEL.content.slice(1),
     title: '安全验证',
     close: { mode: 'manual', class: SEL.close.slice(1) },
-    body: { top: [buildCanvasWrap()], bottom: [buildSlideArea(options)] },
+    body: { top: [canvasWrap], bottom: [buildSlideArea(options)] },
+    // 条塞进画布容器里相对图片定位（.xq-captcha-message 规则），滑轨高度变化就不会把提示挤走；
+    // 绝对定位后 Bootstrap 的 mt-* 不再参与布局，故类名里不带。
     messages: {
-      error: `alert alert-danger fade ${SEL.msgError.slice(1)} small text-center mt-2 mb-0`,
-      ok: `alert alert-success fade ${SEL.msgOk.slice(1)} small text-center mt-2 mb-0`,
+      container: canvasWrap,
+      error: `alert alert-danger fade xq-captcha-message ${SEL.msgError.slice(1)} small text-center mb-0`,
+      ok: `alert alert-success fade xq-captcha-message ${SEL.msgOk.slice(1)} small text-center mb-0`,
     },
     copyrightClass: `${SEL.copyright.slice(1)} link-secondary small`,
     refresh: {

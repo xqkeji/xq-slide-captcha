@@ -284,13 +284,15 @@ const backend: Transport = USE_REAL_BACKEND
 | 画布容器 | `.xq-captcha-canvas-wrap` |
 | 背景画布 / 标记画布 | `.xq-captcha-bg-canvas` / `.xq-captcha-mark-canvas` |
 | 加载态（Bootstrap spinner） | `.xq-captcha-loading` |
-| 错误 / 成功提示条（Bootstrap alert） | `.xq-captcha-alert-error` / `.xq-captcha-alert-success` |
+| 错误 / 成功提示条 | `.xq-captcha-message` + 修饰 `.xq-captcha-alert-error` / `.xq-captcha-alert-success`（Bootstrap `.alert`，绝对定位浮在画布下沿、`pointer-events: none`） |
 | 滑轨 / 滑块 / 滑轨文案 | `.xq-captcha-slide-area` / `.xq-captcha-slide-block` / `.xq-captcha-slide-hint` |
 | 进度条（Bootstrap progress） | `.xq-captcha-progress-bar` |
 | 刷新 / 关闭按钮 | `.xq-captcha-refresh` / `.xq-captcha-close`（Bootstrap `btn` / `btn-close`） |
 | 版权链接 | `.xq-captcha-copyright` |
 
 两块画布同处一个 `.xq-captcha-canvas-wrap` 相对定位容器：背景画布在正常流里撑满弹窗内容盒，标记画布绝对定位铺满同一容器，于是逐像素重合。画布 CSS 宽度 100%、高度 `auto`，由 `width`/`height` 属性的固有比例推出——后端改画布尺寸时前端样式无需跟着改。加载态用 `aspect-ratio: 8 / 5` 与画布同比例，出图前后弹窗高度一致，不会跳动。
+
+错误 / 成功提示条也放进同一个容器（core 的 `ModalShellSpec.messages.container`），靠 `.xq-captcha-message` 绝对定位贴住画布下沿：滑轨高度变化挤不走它，`pointer-events: none` 也不挡手部和键盘操作。
 
 主题通过 `data-bs-theme` 设置，由 core 的 `ThemeController`（[`xq-captcha-core/src/ui/theme.ts`](https://github.com/xqkeji/xq-captcha-core/blob/main/src/ui/theme.ts)）写到你自己的弹窗根节点——不写 `<html>`，同页多个实例才不会互相覆盖页面级主题。`auto` 在 JS 层用 `matchMedia('(prefers-color-scheme: dark)')` 解析成 `light`/`dark` 后再写入，并跟随系统偏好变化。组件 CSS 不定义任何自有颜色令牌，全部使用 `--bs-primary`、`--bs-danger`、`--bs-success`、`--bs-border-color`、`--bs-body-bg` 等 Bootstrap 变量；几何尺寸集中在 [`src/styles/_metrics.scss`](src/styles/_metrics.scss)。使用组件前需先加载 Bootstrap 5.3 CSS。
 
