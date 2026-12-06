@@ -377,6 +377,7 @@ html/                          演示页产物（npm run html，不发布）
 公开 API 与后端协议不变。
 
 - **发布顺序**：先发 `xq-captcha-core`，再发本包；三者都用 OIDC Trusted Publishing，打 `v*` tag 触发。
+- **版本号 `2.1.1` 跳号**：tag `v2.1.1` 已推送到 GitHub，但该版本从未上架 npm（`npm view xq-slide-captcha versions` 为 2.1.0 → 2.1.2 → 2.1.3 → 2.1.4）。`2.1.1` 这个号已占用作废，不要按它查改动，也不要复用它发版；对应的提交内容在 `2.1.2` 里发布。
 - **本地开发**：`npm install` 后若 core 用 `file:` 链接，Vite 的 `xq-cp-dep` 插件无法对 symlink 建链（EPERM）。本地验证时把 `node_modules/xq-captcha-core` 换成真实目录拷贝即可；正式发布走 npm 版本依赖，无此问题。
 - **回归测试**：core 自带 `npm test`（node:test，83 项，覆盖轮次状态机、响应判定优先级、出图失败与限流文案、选项合并、transport、载荷、门面编排生命周期、dispose、输入闸门、画布渲染仪式与陈旧落笔、resize 重测、表单守卫与所属表单归属、坐标采集器与新类型接入）。
 
