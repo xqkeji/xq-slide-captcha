@@ -1,0 +1,103 @@
+#!/bin/sh
+# =============================================================================
+# pre-push —— 推 v* 标签时，把本包的构建产物同步到 Composer 资源包 xq-res-slide-captcha
+#
+# 为什么挂在这里：npm 发布由 GitHub Actions 在同一次推送后自动跑（OIDC，仓库里不存
+# token），而资源包那边只需要「产物别和 npm 漂移」。用本机已有的 git 凭据直接推，
+# 不必往任何仓库塞 PAT。git 没有 pre-tag 钩子，且本地打标签不等于发布（可能不推），
+# 所以拦 push 而不是拦 tag。
+#
+# 资源包只推 commit、**不打标签**：Packagist 认标签出新版，版本仍由人工开闸。
+#
+# 启用：npm install 时由 package.json 的 prepare 脚本自动挂上（不在 git 仓库里会跳过）；
+#       没生效就手工补一次 git config --local core.hooksPath .githooks
+# 临时跳过（补历史标签、离线、res 仓库正在改）：XQ_SKIP_RES=1 git push --tags
+# 换资源包位置：XQ_RES_DIR=/绝对/路径/xq-res-slide-captcha
+# =============================================================================
+set -u
+
+say() { echo "pre-push: $*"; }
+abort() { echo "pre-push: $*" >&2; exit 1; }
+
+ROOT=$(git rev-parse --show-toplevel) || abort "取不到仓库根目录"
+RES=${XQ_RES_DIR:-$ROOT/../../xq-res/xq-res-slide-captcha}
+ZERO=0000000000000000000000000000000000000000
+
+# 先一次性读完 stdin：后面跑 build / push 时不能把钩子的输入流吃掉
+tags=""
+while read -r _local_ref local_oid remote_ref _remote_oid; do
+	case "$remote_ref" in
+		refs/tags/v*) ;;
+		*) continue ;;
+	esac
+	# local_oid 全 0 是删标签，不必同步也不该同步
+	[ "$local_oid" = "$ZERO" ] && continue
+	tags="$tags ${remote_ref#refs/tags/}"
+done
+
+[ -n "$tags" ] || exit 0
+if [ "${XQ_SKIP_RES:-0}" = 1 ]; then
+	say "已按要求跳过 xq-res-slide-captcha 同步（$tags）"
+	exit 0
+fi
+
+[ -d "$RES/.git" ] || abort "找不到资源包仓库 $RES —— 用 XQ_RES_DIR 指定，或 XQ_SKIP_RES=1 跳过"
+
+res_url=$(git -C "$RES" remote get-url origin 2>/dev/null) \
+	|| abort "资源包 $RES 没有 origin，拒绝同步"
+case "$res_url" in
+	*xq-res-slide-captcha*) ;;
+	*) abort "资源包 origin 指向的是 $res_url，不是 xq-res-slide-captcha，拒绝往里推" ;;
+esac
+
+# 用「内容」判干净，不用 git status：cp 写进去的是 LF，而 core.autocrlf=true 会让
+# status 一直报 M（diff 却判无差异），拿 status 当门会把下一次推送也拦死。
+[ -z "$(git -C "$RES" diff --name-only HEAD 2>/dev/null)" ] \
+	&& [ -z "$(git -C "$RES" ls-files --others --exclude-standard)" ] \
+	|| abort "资源包工作区有未提交的改动，先提交或还原再推：$RES"
+res_unpushed=$(git -C "$RES" rev-parse --verify -q origin/main >/dev/null \
+	&& git -C "$RES" log --format=%h origin/main..HEAD 2>/dev/null)
+[ -z "$res_unpushed" ] \
+	|| abort "资源包 $RES 有本地未推送的提交（$res_unpushed），先处理掉再推，别把它们捎带上"
+res_branch=$(git -C "$RES" symbolic-ref -q --short HEAD) \
+	|| abort "资源包处于游离 HEAD，先 git -C \"$RES\" checkout main"
+[ "$res_branch" = main ] \
+	|| abort "资源包当前在 $res_branch 分支，请切回 main 再推"
+
+# dist 入库的仓库直接拷仓库里那份（重新构建会把已提交的产物改脏）；
+# dist 不入库的必须先构建，否则拷到的是上一次留下的旧货。
+if git -C "$ROOT" ls-files --error-unmatch dist >/dev/null 2>&1; then
+	say "同步${tags} 的产物到 xq-res-slide-captcha/src（dist 已入库，不重新构建）"
+else
+	say "同步${tags} 的产物到 xq-res-slide-captcha/src（先跑 npm run build）"
+	( cd "$ROOT" && npm run build >/dev/null 2>&1 ) \
+		|| abort "npm run build 失败，已中止本次推送（去 $ROOT 手动 npm run build 看报错）"
+fi
+
+# 按目录镜像：本包出哪几类产物就同步哪几类，资源包里多余的文件一并清掉
+synced=""
+for sub in js css images; do
+	src="$ROOT/dist/$sub"
+	[ -d "$src" ] || continue
+	ls "$src" >/dev/null 2>&1 || { abort "dist/$sub 是空目录，拒绝把资源包的 src/$sub 清空"; }
+	mkdir -p "$RES/src/$sub" || abort "建目录 $RES/src/$sub 失败"
+	rm -f -- "$RES/src/$sub"/* 2>/dev/null
+	cp "$src"/* "$RES/src/$sub/" || abort "拷贝 dist/$sub 失败，已中止本次推送"
+	synced="$synced $sub"
+done
+[ -n "$synced" ] || abort "$ROOT/dist 下没有 js / css / images 任何一类产物，先确认 npm run build 是否产出浏览器包"
+
+if git -C "$RES" diff --quiet -- src && [ -z "$(git -C "$RES" ls-files --others --exclude-standard)" ]; then
+	say "产物与资源包一致（$synced），无需提交"
+	exit 0
+fi
+
+git -C "$RES" add src \
+	&& git -C "$RES" commit -q -m "chore: sync xq-slide-captcha${tags} 产物" \
+	|| abort "资源包提交失败，已中止本次推送"
+
+git -C "$RES" push origin HEAD:main \
+	|| abort "资源包已提交但推送失败（多半是落后于远端，去 $RES git pull --rebase 再推）。npm 标签这次没推上去，重跑即可"
+
+say "已同步并推送 xq-res-slide-captcha 的 main（$synced；未打标签，Packagist 版本仍等人工 tag）"
+exit 0

@@ -17,6 +17,7 @@
     "./dist/*": "./dist/*"
   },
   "scripts": {
+    "prepare": "git config --local core.hooksPath .githooks || exit 0",
     "dev": "vite serve src/",
     "html": "vite build src/",
     "build": "npx unbuild && npm run convert && npm run min-js && npm run sass && npm run min-css && npx xq-banner",
