@@ -154,6 +154,7 @@ captcha
 | `inputName` | `xq_captcha_token` | 令牌字段名，守卫输入框与动态输入框都用它；**留空则不写入** |
 | `autoInsertInput` | `true` | 回退模式下是否自动插入 `type=hidden` 输入框（守卫模式不受此影响） |
 | `guardText` | `请先完成人机验证` | 守卫输入框未通过时的提示；页面元素的 `data-xq-guard-text` 优先 |
+| `successHideMs` | `1200` | 验证通过后弹窗自动关闭前的停留毫秒数；触发按钮的「✓ 验证成功」随这次关闭一起落下 |
 | `timeout` | `10000` | 请求超时毫秒数 |
 | `legacyOkText` | `false` | 是否把非 JSON 的纯文本 `ok` / `true` / `1` 也判为通过，只为兼容 1.x 老后端；开启后任何返回 `1` 的端点都会被当成验证通过 |
 | `copyright` | `{ text: '© xqkeji.cn', url: 'https://xqkeji.cn/', title: 'xqkeji.cn' }` | 弹窗底部版权行 |
