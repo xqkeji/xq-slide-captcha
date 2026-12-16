@@ -436,3 +436,7 @@ git push origin v<版本>          # 推 v* 标签即触发同步
   LF 文件会让 `status` 长期虚报 `M`（`diff` 却判无差异），拿它当门会把之后每次推送都拦死。
 - 逃生阀：`XQ_SKIP_RES=1 git push --tags`（补打历史标签、离线时用）；目录不同时 `XQ_RES_DIR=/绝对路径/xq-res-slide-captcha`。
 
+
+## 更新日志
+
+历史变更见 [CHANGELOG.md](CHANGELOG.md)（Keep a Changelog 格式，每次发版顶部补一条，未发布的改动记在 `[未发布]`）。
