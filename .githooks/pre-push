@@ -55,10 +55,28 @@ esac
 [ -z "$(git -C "$RES" diff --name-only HEAD 2>/dev/null)" ] \
 	&& [ -z "$(git -C "$RES" ls-files --others --exclude-standard)" ] \
 	|| abort "资源包工作区有未提交的改动，先提交或还原再推：$RES"
-res_unpushed=$(git -C "$RES" rev-parse --verify -q origin/main >/dev/null \
-	&& git -C "$RES" log --format=%h origin/main..HEAD 2>/dev/null)
+# 未推提交的基准取资源包**远端的实际 main**，不是本地 origin/main 引用：仓库没配
+# remote.origin.fetch 就永远没有那个引用，旧写法在此恒真放行，上次同步失败留下的产物提交
+# 会被「产物已一致」那条早退静默跳过。只有 ls-remote 本身失败（断网）才退回本地引用比对；
+# 远端引用取不到、本地引用也没有时直接中止——宁可挡下推送，也不留静默漂移。
+res_unpushed=""
+if res_remote_line=$(git -C "$RES" ls-remote origin refs/heads/main 2>/dev/null); then
+	res_remote_main=$(printf '%s' "$res_remote_line" | cut -f1)
+	if [ -z "$res_remote_main" ]; then
+		say "资源包远端还没有 main，本次是首次推送，没有可被捎带的旧提交"
+	elif git -C "$RES" cat-file -e "${res_remote_main}^{commit}" 2>/dev/null; then
+		res_unpushed=$(git -C "$RES" log --format=%h "${res_remote_main}..HEAD" 2>/dev/null)
+	else
+		abort "资源包远端 main 指向 $(printf '%.7s' "$res_remote_main")，本地没有这个提交（落后于远端或没 fetch）—— 先 git -C \"$RES\" fetch origin 再推"
+	fi
+elif git -C "$RES" rev-parse --verify -q origin/main >/dev/null; then
+	say "取不到资源包远端 ref（网络问题？），退回本地 origin/main 比对"
+	res_unpushed=$(git -C "$RES" log --format=%h origin/main..HEAD 2>/dev/null)
+else
+	abort "无法确认资源包有没有未推送的提交：远端 ref 取不到，本地也没有 origin/main 引用 —— 先在 $RES 跑 git fetch origin，或本次用 XQ_SKIP_RES=1 跳过同步"
+fi
 [ -z "$res_unpushed" ] \
-	|| abort "资源包 $RES 有本地未推送的提交（$res_unpushed），先处理掉再推，别把它们捎带上"
+	|| abort "资源包 $RES 有未推送的提交（$res_unpushed），先处理掉再推，别把它们捎带上（若正是上次同步失败留下的产物，git -C \"$RES\" push origin HEAD:main 即可）"
 res_branch=$(git -C "$RES" symbolic-ref -q --short HEAD) \
 	|| abort "资源包处于游离 HEAD，先 git -C \"$RES\" checkout main"
 [ "$res_branch" = main ] \

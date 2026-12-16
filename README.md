@@ -429,7 +429,8 @@ git push origin v<版本>          # 推 v* 标签即触发同步
   （仓库上已挂 Packagist 的 `push` webhook，同步 commit 只会让 `dev-main` 前进）。
 - **有差异才提交**：判过 `git diff` 再提交，产物没变就不留空提交。
 - **保护性中止**（都直接挡下这次 push，避免静默漂移）：找不到资源包目录、它的 `origin` 不是 `xq-res-slide-captcha`
-  （防推错仓库）、工作区有未提交改动或有未跟踪文件、有本地未推送的提交（免得把别人的 WIP 一起推上去）、
+  （防推错仓库）、工作区有未提交改动或有未跟踪文件、有未推送的提交（基准是资源包**远端实际的 `main`**，
+  本地缺 `origin/main` 引用也不会漏判；免得把别人的 WIP 一起推上去）、
   不在 `main` 分支或处于游离 HEAD、拷贝/提交/推送任一步失败。
   干净与否按 `git diff --name-only HEAD` 的**内容**判定，不用 `git status`：`core.autocrlf=true` 下 `cp` 写进去的
   LF 文件会让 `status` 长期虚报 `M`（`diff` 却判无差异），拿它当门会把之后每次推送都拦死。
