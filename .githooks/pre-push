@@ -14,6 +14,7 @@
 # 启用：npm install 时由 package.json 的 prepare 脚本自动挂上（不在 git 仓库里会跳过）；
 #       没生效就手工补一次 git config --local core.hooksPath .githooks
 # 临时跳过（补历史标签、离线、res 仓库正在改）：XQ_SKIP_RES=1 git push --tags
+# 资源包单独指定标签号：XQ_RES_TAG=v1.0.4 git push --tags（npm 与资源包号段不一致时用，同步流程照走）
 # 换资源包位置：XQ_RES_DIR=/绝对/路径/xq-res-slide-captcha
 # =============================================================================
 set -u
@@ -118,8 +119,9 @@ else
 fi
 
 # 标签号与 npm 对齐；$tags 是空格分隔，取最后一个就是这批产物的最新版
-res_tag=""
-for t in $tags; do res_tag=$t; done
+# 资源包号段与 npm 不一致时用 XQ_RES_TAG 指定（如 xq-rows：npm 才 0.3.x，资源包已到 1.0.x，同号等于发个更低的版，composer 永远选不到新产物）
+res_tag=${XQ_RES_TAG:-}
+[ -n "$res_tag" ] || for t in $tags; do res_tag=$t; done
 [ -n "$res_tag" ] || { say "没解析出标签名，资源包这次只同步产物不打标签"; exit 0; }
 [ -z "$(git -C "$RES" tag -l "$res_tag")" ] \
 	|| abort "资源包已有标签 $res_tag，钩子不覆盖既有标签——确认要换就手工删了再推"
