@@ -5,6 +5,11 @@
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 状态机、传输层、响应判定、弹窗外壳等能力在依赖包 [xq-captcha-core](../xq-captcha-core/CHANGELOG.md) 里，本包只提供滑动适配器、拼图图层与几何换算。
 
+## [未发布]
+
+### 变更
+- `.githooks/pre-push` 推 `v*` 标签时，除了同步产物，还会在资源包 `xq-res-slide-captcha` 上打**同名** annotated 标签并推送，Packagist 随之自动出新版（原先只推 commit、版本要人工 `git tag`）。一次推多个标签取最后一个当版本号；已有同名标签不覆盖，res 标签推不上去则中止本次 npm 推送。
+
 ## [2.1.6] - 2026-12-16
 
 ### 变更

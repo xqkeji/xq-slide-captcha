@@ -426,8 +426,8 @@ git push origin v<版本>          # 推 v* 标签即触发同步
 - **先构建再拷**：本包 `dist/` 不入库，钩子跑一次 `npm run build`；构建失败就中止本次 push。
 - **按目录镜像**：`dist/{js,css,images}` 里本包有哪几类就同步哪几类，资源包 `src/` 下多余的文件一并清掉，
   两边逐字节对应；某类目录为空时直接中止，不会把资源包清空。
-- **只推 commit、不打标签**：Packagist 只认 tag 出新版，资源包的版本仍由你手工 `git tag` 开闸
-  （仓库上已挂 Packagist 的 `push` webhook，同步 commit 只会让 `dev-main` 前进）。
+- **自动打同名标签**：产物提交推到 `main` 后，钩子在资源包上打与 npm **同名**的 annotated 标签并推送，Packagist 随之出新版
+  （同步 commit 仍会推进 `dev-main`）；一次推多个 npm 标签取最后一个当版本号，已有同名标签不覆盖，res 标签推不上去则中止本次 npm 推送。
 - **有差异才提交**：判过 `git diff` 再提交，产物没变就不留空提交。
 - **保护性中止**（都直接挡下这次 push，避免静默漂移）：找不到资源包目录、它的 `origin` 不是 `xq-res-slide-captcha`
   （防推错仓库）、工作区有未提交改动或有未跟踪文件、有未推送的提交（基准是资源包**远端实际的 `main`**，

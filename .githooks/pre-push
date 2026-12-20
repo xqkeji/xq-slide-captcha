@@ -7,7 +7,9 @@
 # 不必往任何仓库塞 PAT。git 没有 pre-tag 钩子，且本地打标签不等于发布（可能不推），
 # 所以拦 push 而不是拦 tag。
 #
-# 资源包只推 commit、**不打标签**：Packagist 认标签出新版，版本仍由人工开闸。
+# 资源包标签跟着 npm 标签走：同步产物提交后打同名 annotated 标签并推送，Packagist 才认得到新版。
+# 一次推多个标签时取最后一个当版本号；已有同名标签一律不覆盖。res 标签推不上去就中止本次推送，
+# 宁可 npm 发不出去，也别留下「npm 有新版、composer 还装不到旧产物」。
 #
 # 启用：npm install 时由 package.json 的 prepare 脚本自动挂上（不在 git 仓库里会跳过）；
 #       没生效就手工补一次 git config --local core.hooksPath .githooks
@@ -107,15 +109,29 @@ done
 
 if git -C "$RES" diff --quiet -- src && [ -z "$(git -C "$RES" ls-files --others --exclude-standard)" ]; then
 	say "产物与资源包一致（$synced），无需提交"
-	exit 0
+else
+	git -C "$RES" add src \
+		&& git -C "$RES" commit -q -m "chore: sync xq-slide-captcha${tags} 产物" \
+		|| abort "资源包提交失败，已中止本次推送"
+	git -C "$RES" push origin HEAD:main \
+		|| abort "资源包已提交但推送失败（多半是落后于远端，去 $RES git pull --rebase 再推）。npm 标签这次没推上去，重跑即可"
 fi
 
-git -C "$RES" add src \
-	&& git -C "$RES" commit -q -m "chore: sync xq-slide-captcha${tags} 产物" \
-	|| abort "资源包提交失败，已中止本次推送"
+# 标签号与 npm 对齐；$tags 是空格分隔，取最后一个就是这批产物的最新版
+res_tag=""
+for t in $tags; do res_tag=$t; done
+[ -n "$res_tag" ] || { say "没解析出标签名，资源包这次只同步产物不打标签"; exit 0; }
+[ -z "$(git -C "$RES" tag -l "$res_tag")" ] \
+	|| abort "资源包已有标签 $res_tag，钩子不覆盖既有标签——确认要换就手工删了再推"
+git -C "$RES" tag -a "$res_tag" -m "$res_tag" \
+	|| abort "资源包打标签 $res_tag 失败，已中止本次推送（npm 标签还没推上去）"
+pushed=""
+last_out=""
+for i in 1 2 3; do
+	last_out=$(git -C "$RES" push origin "refs/tags/$res_tag" 2>&1) && { pushed=1; break; }
+done
+[ -n "$pushed" ] \
+	|| abort "资源包标签 $res_tag 没推上去（标签已在本地：$RES）：$(echo "$last_out" | tail -1)。npm 标签这次没推上去，补推后重跑即可"
 
-git -C "$RES" push origin HEAD:main \
-	|| abort "资源包已提交但推送失败（多半是落后于远端，去 $RES git pull --rebase 再推）。npm 标签这次没推上去，重跑即可"
-
-say "已同步并推送 xq-res-slide-captcha 的 main（$synced；未打标签，Packagist 版本仍等人工 tag）"
+say "已同步 xq-res-slide-captcha 的 main（$synced）并推送标签 $res_tag"
 exit 0
